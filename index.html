@@ -1,0 +1,980 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>SaberGo XR - Oculus Go Pro</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- JSZip a Beat Saber .zip pályák betöltéséhez -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Inter:wght@400;600;800&display=swap');
+
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #050510;
+            color: #ffffff;
+            font-family: 'Inter', sans-serif;
+            touch-action: none;
+        }
+
+        .font-neon {
+            font-family: 'Orbitron', sans-serif;
+        }
+
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        .neon-btn {
+            transition: all 0.2s ease;
+            box-shadow: 0 0 15px rgba(0, 210, 255, 0.35);
+        }
+        .neon-btn:hover {
+            transform: translateY(-2px) scale(1.02);
+            box-shadow: 0 0 25px rgba(0, 210, 255, 0.7);
+        }
+        .neon-btn:active {
+            transform: translateY(1px) scale(0.98);
+        }
+
+        .neon-btn-red {
+            box-shadow: 0 0 15px rgba(255, 42, 95, 0.4);
+        }
+        .neon-btn-red:hover {
+            box-shadow: 0 0 25px rgba(255, 42, 95, 0.8);
+        }
+
+        .glass-panel {
+            background: rgba(10, 12, 28, 0.82);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(0, 210, 255, 0.25);
+        }
+
+        .hit-popup {
+            position: absolute;
+            top: 35%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-family: 'Orbitron', sans-serif;
+            font-weight: 900;
+            pointer-events: none;
+            animation: popFade 0.55s ease-out forwards;
+            text-shadow: 0 0 12px currentColor;
+            z-index: 30;
+        }
+
+        @keyframes popFade {
+            0% { opacity: 1; transform: translate(-50%, -50%) scale(0.7); }
+            40% { opacity: 1; transform: translate(-50%, -70%) scale(1.25); }
+            100% { opacity: 0; transform: translate(-50%, -110%) scale(1.0); }
+        }
+
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: rgba(255,255,255,0.05); }
+        ::-webkit-scrollbar-thumb { background: rgba(0,210,255,0.5); border-radius: 3px; }
+    </style>
+</head>
+<body class="relative w-full h-screen overflow-hidden">
+
+    <!-- 3D Játékvászon -->
+    <div id="canvas-container" class="absolute inset-0 z-0"></div>
+
+    <!-- Játék közbeni HUD -->
+    <div id="hud" class="hidden absolute inset-0 pointer-events-none z-20 flex flex-col justify-between p-4 sm:p-6">
+        <div class="flex justify-between items-start w-full">
+            <div class="glass-panel rounded-2xl px-4 py-2 sm:px-6 sm:py-3">
+                <div class="text-xs text-cyan-300 font-neon tracking-widest">PONT</div>
+                <div id="score-val" class="text-2xl sm:text-4xl font-black font-neon text-white">0</div>
+            </div>
+
+            <div class="flex flex-col items-center">
+                <div id="song-title-hud" class="text-xs sm:text-sm font-neon text-cyan-200 tracking-wider bg-black/50 px-3 py-1 rounded-full border border-cyan-500/30 mb-2">
+                    Neon Pulse (128 BPM)
+                </div>
+                <div class="w-40 sm:w-64 h-3 bg-gray-900/90 rounded-full overflow-hidden border border-white/20">
+                    <div id="health-bar" class="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-cyan-400 transition-all duration-150" style="width: 100%;"></div>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-2xl px-4 py-2 sm:px-6 sm:py-3 text-right">
+                <div class="text-xs text-rose-400 font-neon tracking-widest">KOMBÓ</div>
+                <div class="flex items-baseline justify-end gap-2">
+                    <span id="combo-val" class="text-2xl sm:text-4xl font-black font-neon text-white">0</span>
+                    <span id="mult-val" class="text-sm sm:text-lg font-bold text-cyan-300 font-neon">x1</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex justify-between items-end pointer-events-auto">
+            <button id="btn-quit" class="glass-panel hover:bg-rose-600/40 text-white font-neon text-xs sm:text-sm px-4 py-2 rounded-xl border border-rose-500/40 transition">
+                BEZÁRÁS
+            </button>
+            <div class="text-[11px] text-white/60 bg-black/40 px-3 py-1 rounded-lg hidden sm:block">
+                Egér/Érintés: Kard mozgatása • VR: Oculus Go kontroller
+            </div>
+        </div>
+    </div>
+
+    <!-- Floating hit visszajelzések konténere -->
+    <div id="hit-effects" class="absolute inset-0 pointer-events-none z-30 overflow-hidden"></div>
+
+    <!-- Főmenü Overlay -->
+    <div id="main-menu" class="absolute inset-0 z-40 flex items-center justify-center p-4 bg-gradient-to-b from-black/70 via-[#07091a]/85 to-black/90">
+        <div class="glass-panel rounded-3xl p-5 sm:p-8 w-full max-w-2xl shadow-2xl border border-cyan-500/30 max-h-[95vh] overflow-y-auto">
+            <div class="text-center mb-6">
+                <h1 class="font-neon text-3xl sm:text-5xl font-black tracking-wider">
+                    <span class="text-rose-500 drop-shadow-[0_0_12px_rgba(255,42,95,0.8)]">SABER</span><span class="text-cyan-400 drop-shadow-[0_0_12px_rgba(0,210,255,0.8)]">GO</span>
+                    <span class="text-xs align-top bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 px-2 py-0.5 rounded-md ml-1">XR PRO</span>
+                </h1>
+                <p class="text-xs sm:text-sm text-gray-300 mt-1">Oculus Go WebXR • Kettévágódó kockák • Kardcsík • .ZIP támogatás</p>
+            </div>
+
+            <!-- Beépített Zeneválasztó -->
+            <div class="mb-5">
+                <div class="text-xs font-neon text-cyan-300 tracking-widest mb-2">BEÉPÍTETT PÁLYÁK (AZONNALI INDÍTÁS)</div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5" id="track-list">
+                    <button data-track="0" class="track-btn p-3 rounded-xl border border-cyan-500/30 bg-white/5 hover:bg-cyan-500/20 text-left transition">
+                        <div class="font-bold text-sm text-white">Cyber Drift</div>
+                        <div class="text-xs text-cyan-300 font-neon mt-0.5">110 BPM • Könnyű</div>
+                    </button>
+                    <button data-track="1" class="track-btn p-3 rounded-xl border-2 border-cyan-400 bg-cyan-500/20 text-left transition">
+                        <div class="font-bold text-sm text-white">Neon Pulse</div>
+                        <div class="text-xs text-cyan-300 font-neon mt-0.5">128 BPM • Normál</div>
+                    </button>
+                    <button data-track="2" class="track-btn p-3 rounded-xl border border-rose-500/30 bg-white/5 hover:bg-rose-500/20 text-left transition">
+                        <div class="font-bold text-sm text-white">Hyper Core</div>
+                        <div class="text-xs text-rose-400 font-neon mt-0.5">145 BPM • Nehéz</div>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Saját Beat Saber .zip pálya betöltő -->
+            <div class="mb-5 p-4 rounded-2xl bg-black/40 border border-dashed border-cyan-400/50">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                        <div class="text-xs font-neon text-cyan-300 tracking-wider">SAJÁT PÁLYA (.ZIP) BETÖLTÉSE</div>
+                        <div id="custom-map-status" class="text-xs text-gray-400 mt-1">
+                            Támogatott: BeatSaver .zip (info.dat + .dat + .egg/.ogg/.mp3)
+                        </div>
+                    </div>
+                    <label class="cursor-pointer neon-btn bg-gradient-to-r from-purple-600 to-cyan-600 text-white font-neon text-xs font-bold px-4 py-2.5 rounded-xl text-center whitespace-nowrap">
+                        .ZIP KIVÁLASZTÁSA
+                        <input type="file" id="zip-input" accept=".zip" class="hidden">
+                    </label>
+                </div>
+                <div id="custom-diff-container" class="hidden mt-3 flex flex-wrap gap-2"></div>
+            </div>
+
+            <!-- Beállítások -->
+            <div class="flex items-center justify-between bg-white/5 rounded-xl px-4 py-3 mb-6 border border-white/10">
+                <div>
+                    <div class="text-sm font-bold text-white">Egykardos mód (Oculus Go)</div>
+                    <div class="text-xs text-gray-400">Minden kocka 1 kontrollerrel (Piros+Kék egyszerre) üthető</div>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer">
+                    <input type="checkbox" id="one-saber-toggle" class="sr-only peer" checked>
+                    <div class="w-12 h-6 bg-gray-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyan-500"></div>
+                </label>
+            </div>
+
+            <!-- Indítás és VR Mód gombok -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button id="btn-start" class="neon-btn-red w-full py-3.5 rounded-2xl bg-gradient-to-r from-rose-600 to-pink-600 font-neon font-black text-base sm:text-lg tracking-wider text-white">
+                    INDÍTÁS
+                </button>
+                <button id="btn-vr" class="neon-btn w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 font-neon font-black text-base sm:text-lg tracking-wider text-white">
+                    VR MÓD (ENTER VR)
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-50 glass-panel px-5 py-3 rounded-2xl text-sm font-semibold text-white border border-cyan-400/50 shadow-xl"></div>
+
+    <script>
+        // ============================================================
+        // 1. ÁLLAPOT ÉS ALAPBEÁLLÍTÁSOK
+        // ============================================================
+        const TRACKS = [
+            { id: 0, name: "Cyber Drift", bpm: 110, difficulty: "Könnyű", density: 0.65 },
+            { id: 1, name: "Neon Pulse", bpm: 128, difficulty: "Normál", density: 0.85 },
+            { id: 2, name: "Hyper Core", bpm: 145, difficulty: "Nehéz", density: 1.0 }
+        ];
+
+        let selectedTrackIndex = 1;
+        let oneSaberMode = true;
+        let isPlaying = false;
+        let useCustomMap = false;
+
+        let customMapData = null;
+        let selectedCustomDiff = null;
+
+        let score = 0;
+        let combo = 0;
+        let multiplier = 1;
+        let health = 100;
+        let songStartTime = 0;
+        let activeNotes = [];
+        let spawnedBlocks = [];
+        let slicedHalves = [];   // Kettévágott kockafelek
+        let particles = [];
+        let trailDots = [];      // Kardcsík elemek
+        let audioCtx = null;
+        let customAudioSource = null;
+        let synthInterval = null;
+        let synthStep = 0;
+        let pulseAmount = 0;     // Alagút pulzálása ütemre
+
+        let scene, camera, renderer;
+        let leftSaber, rightSaber, vrController, goSaber;
+        let arches = [];
+        let bgParticles;
+        let pointer = new THREE.Vector2(0, 0);
+        let prevPointer = new THREE.Vector2(0, 0);
+        let raycaster = new THREE.Raycaster();
+        let saberPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -1.8);
+        let xrSession = null;
+
+        const NOTE_SPEED = 14.5;
+        const SPAWN_Z = -48;
+        const HIT_Z = 1.6;
+        const TRAVEL_TIME = Math.abs(HIT_Z - SPAWN_Z) / NOTE_SPEED;
+
+        const mainMenu = document.getElementById('main-menu');
+        const hud = document.getElementById('hud');
+        const scoreEl = document.getElementById('score-val');
+        const comboEl = document.getElementById('combo-val');
+        const multEl = document.getElementById('mult-val');
+        const healthBar = document.getElementById('health-bar');
+        const songTitleHud = document.getElementById('song-title-hud');
+        const hitEffectsContainer = document.getElementById('hit-effects');
+        const customMapStatus = document.getElementById('custom-map-status');
+        const customDiffContainer = document.getElementById('custom-diff-container');
+
+        function showToast(msg, duration = 3000) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.classList.remove('hidden');
+            clearTimeout(toast._t);
+            toast._t = setTimeout(() => toast.classList.add('hidden'), duration);
+        }
+
+        // ============================================================
+        // 2. THREE.JS ÉS WEBXR INICIALIZÁLÁS
+        // ============================================================
+        function initThree() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x040410);
+            scene.fog = new THREE.FogExp2(0x050516, 0.025);
+
+            camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 120);
+            camera.position.set(0, 1.65, 3.2);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.xr.enabled = true;
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            scene.add(new THREE.AmbientLight(0xffffff, 0.72));
+            const dirLight = new THREE.DirectionalLight(0x00d2ff, 1.3);
+            dirLight.position.set(5, 10, 5);
+            scene.add(dirLight);
+            const dirLight2 = new THREE.DirectionalLight(0xff2a5f, 1.1);
+            dirLight2.position.set(-5, 6, 2);
+            scene.add(dirLight2);
+
+            buildEnvironment();
+            buildSabers();
+            setupVRController();
+
+            window.addEventListener('resize', onWindowResize);
+            window.addEventListener('mousemove', onPointerMove);
+            window.addEventListener('touchmove', onTouchMove, { passive: false });
+        }
+
+        function buildEnvironment() {
+            // Sötét fényes pálya alap
+            const floor = new THREE.Mesh(
+                new THREE.PlaneGeometry(6.4, 70),
+                new THREE.MeshStandardMaterial({ color: 0x060814, roughness: 0.25, metalness: 0.75 })
+            );
+            floor.rotation.x = -Math.PI / 2;
+            floor.position.set(0, -0.01, -24);
+            scene.add(floor);
+
+            const gridHelper = new THREE.GridHelper(60, 40, 0x00d2ff, 0x162244);
+            gridHelper.position.y = 0;
+            gridHelper.position.z = -20;
+            scene.add(gridHelper);
+
+            // Világító sínek
+            const railGeo = new THREE.BoxGeometry(0.14, 0.14, 65);
+            const leftRail = new THREE.Mesh(railGeo, new THREE.MeshBasicMaterial({ color: 0xff2a5f }));
+            leftRail.position.set(-3.2, 0.08, -25);
+            const rightRail = new THREE.Mesh(railGeo, new THREE.MeshBasicMaterial({ color: 0x00d2ff }));
+            rightRail.position.set(3.2, 0.08, -25);
+            scene.add(leftRail, rightRail);
+
+            // Pulzáló neon alagút ívek
+            const archGeo = new THREE.TorusGeometry(6.5, 0.075, 6, 32, Math.PI);
+            for (let i = 0; i < 9; i++) {
+                const mat = new THREE.MeshBasicMaterial({
+                    color: i % 2 === 0 ? 0x00d2ff : 0xff2a5f,
+                    transparent: true,
+                    opacity: 0.45
+                });
+                const arch = new THREE.Mesh(archGeo, mat);
+                arch.position.set(0, 0, -i * 6.5 - 2);
+                scene.add(arch);
+                arches.push(arch);
+            }
+
+            // Repkedő háttérrészecskék
+            const pCount = 260;
+            const pGeo = new THREE.BufferGeometry();
+            const positions = new Float32Array(pCount * 3);
+            for (let i = 0; i < pCount; i++) {
+                positions[i * 3] = (Math.random() - 0.5) * 18;
+                positions[i * 3 + 1] = Math.random() * 8;
+                positions[i * 3 + 2] = -Math.random() * 55;
+            }
+            pGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            bgParticles = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: 0x7beeff, size: 0.14, transparent: true, opacity: 0.72 }));
+            scene.add(bgParticles);
+        }
+
+        function createSaberMesh(colorHex) {
+            const group = new THREE.Group();
+            const hilt = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.035, 0.04, 0.28, 12),
+                new THREE.MeshStandardMaterial({ color: 0x222228, metalness: 0.85, roughness: 0.25 })
+            );
+            hilt.rotation.x = Math.PI / 2;
+            group.add(hilt);
+
+            const guard = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.055, 0.05, 0.04, 12),
+                new THREE.MeshBasicMaterial({ color: colorHex })
+            );
+            guard.rotation.x = Math.PI / 2;
+            guard.position.z = -0.14;
+            group.add(guard);
+
+            const blade = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.022, 0.022, 1.38, 10),
+                new THREE.MeshBasicMaterial({ color: 0xffffff })
+            );
+            blade.rotation.x = Math.PI / 2;
+            blade.position.z = -0.82;
+            group.add(blade);
+
+            const glow = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.052, 0.045, 1.42, 10),
+                new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.55 })
+            );
+            glow.rotation.x = Math.PI / 2;
+            glow.position.z = -0.82;
+            group.add(glow);
+
+            // Láthatatlan penge-középpont referencia a jobb ütközésfigyeléshez
+            const tipMarker = new THREE.Object3D();
+            tipMarker.position.set(0, 0, -0.95);
+            group.add(tipMarker);
+            group.userData.tip = tipMarker;
+
+            return group;
+        }
+
+        function buildSabers() {
+            leftSaber = createSaberMesh(0xff2a5f);
+            rightSaber = createSaberMesh(0x00d2ff);
+            leftSaber.position.set(-0.6, 1.1, HIT_Z + 0.8);
+            rightSaber.position.set(0.6, 1.1, HIT_Z + 0.8);
+            scene.add(leftSaber, rightSaber);
+        }
+
+        function setupVRController() {
+            vrController = renderer.xr.getController(0);
+            goSaber = createSaberMesh(0x00f2ff);
+            vrController.add(goSaber);
+            scene.add(vrController);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function onPointerMove(e) {
+            prevPointer.copy(pointer);
+            pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+            pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        }
+
+        function onTouchMove(e) {
+            if (e.touches.length > 0) {
+                e.preventDefault();
+                prevPointer.copy(pointer);
+                pointer.x = (e.touches[0].clientX / window.innerWidth) * 2 - 1;
+                pointer.y = -(e.touches[0].clientY / window.innerHeight) * 2 + 1;
+            }
+        }
+
+        // ============================================================
+        // 3. KOCKA TEXTÚRÁK, KETTÉVÁGÁS (SLICE PHYSICS) & SZIKRÁK
+        // ============================================================
+        function createArrowTexture(colorHex, cutDirection) {
+            const c = document.createElement('canvas');
+            c.width = 128;
+            c.height = 128;
+            const ctx = c.getContext('2d');
+
+            ctx.fillStyle = '#0d0d1a';
+            ctx.fillRect(0, 0, 128, 128);
+            ctx.strokeStyle = colorHex;
+            ctx.lineWidth = 10;
+            ctx.strokeRect(5, 5, 118, 118);
+
+            ctx.save();
+            ctx.translate(64, 64);
+            const angles = {
+                0: Math.PI, 1: 0, 2: -Math.PI / 2, 3: Math.PI / 2,
+                4: -3 * Math.PI / 4, 5: 3 * Math.PI / 4, 6: -Math.PI / 4, 7: Math.PI / 4
+            };
+            if (cutDirection === 8) {
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.arc(0, 0, 18, 0, Math.PI * 2);
+                ctx.fill();
+            } else {
+                ctx.rotate(angles[cutDirection] || 0);
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.moveTo(0, 34);
+                ctx.lineTo(-30, -18);
+                ctx.lineTo(30, -18);
+                ctx.closePath();
+                ctx.fill();
+            }
+            ctx.restore();
+            return new THREE.CanvasTexture(c);
+        }
+
+        const blockGeo = new THREE.BoxGeometry(0.68, 0.68, 0.68);
+        const halfGeo = new THREE.BoxGeometry(0.68, 0.33, 0.68);
+        const particleGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+        const trailGeo = new THREE.BoxGeometry(0.08, 0.08, 0.08);
+
+        function spawnBlock(note) {
+            const laneX = (note.lineIndex - 1.5) * 0.92;
+            const layerY = 0.75 + note.lineLayer * 0.85;
+            const isRed = note.type === 0;
+            const colorHex = isRed ? '#ff2a5f' : '#00d2ff';
+            const colorNum = isRed ? 0xff2a5f : 0x00d2ff;
+
+            const matFace = new THREE.MeshBasicMaterial({ map: createArrowTexture(colorHex, note.cutDirection) });
+            const matSide = new THREE.MeshStandardMaterial({
+                color: colorNum, emissive: colorNum, emissiveIntensity: 0.45, roughness: 0.2
+            });
+
+            const mesh = new THREE.Mesh(blockGeo, [matSide, matSide, matSide, matSide, matFace, matSide]);
+            mesh.position.set(laneX, layerY, SPAWN_Z);
+            scene.add(mesh);
+
+            spawnedBlocks.push({ mesh, type: note.type, targetTime: note.time, colorNum, hit: false });
+        }
+
+        function createSliceExplosion(pos, colorNum) {
+            // 1. Kettévágott kockafelek fizikája
+            [-1, 1].forEach(dir => {
+                const mat = new THREE.MeshStandardMaterial({
+                    color: colorNum, emissive: colorNum, emissiveIntensity: 0.6, transparent: true, opacity: 1
+                });
+                const half = new THREE.Mesh(halfGeo, mat);
+                half.position.set(pos.x, pos.y + dir * 0.16, pos.z);
+                scene.add(half);
+                slicedHalves.push({
+                    mesh: half,
+                    vel: new THREE.Vector3(dir * (1.8 + Math.random() * 1.6), 1.6 + Math.random() * 1.5, -2.5),
+                    rotVel: new THREE.Vector3((Math.random() - 0.5) * 8, dir * 5, (Math.random() - 0.5) * 8),
+                    life: 1.0
+                });
+            });
+
+            // 2. Neon szikrák
+            for (let i = 0; i < 16; i++) {
+                const mat = new THREE.MeshBasicMaterial({ color: i % 3 === 0 ? 0xffffff : colorNum, transparent: true, opacity: 1 });
+                const p = new THREE.Mesh(particleGeo, mat);
+                p.position.copy(pos);
+                const vel = new THREE.Vector3((Math.random() - 0.5) * 8, (Math.random() - 0.15) * 7, (Math.random() - 0.5) * 5);
+                scene.add(p);
+                particles.push({ mesh: p, vel, life: 1.0 });
+            }
+        }
+
+        function spawnTrail(pos, colorNum) {
+            const mat = new THREE.MeshBasicMaterial({ color: colorNum, transparent: true, opacity: 0.6 });
+            const t = new THREE.Mesh(trailGeo, mat);
+            t.position.copy(pos);
+            scene.add(t);
+            trailDots.push({ mesh: t, life: 1.0 });
+        }
+
+        function showHitText(text, color) {
+            const el = document.createElement('div');
+            el.className = 'hit-popup text-2xl sm:text-4xl';
+            el.style.color = color;
+            el.textContent = text;
+            hitEffectsContainer.appendChild(el);
+            setTimeout(() => el.remove(), 550);
+        }
+
+        // ============================================================
+        // 4. WEB AUDIO SZINTETIZÁTOR ÉS BEÉPÍTETT ZENÉK
+        // ============================================================
+        function ensureAudioCtx() {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        function playHitSound(isGood = true) {
+            if (!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = isGood ? 'triangle' : 'sawtooth';
+            osc.frequency.setValueAtTime(isGood ? 520 + Math.min(combo * 8, 220) : 120, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(isGood ? 140 : 60, audioCtx.currentTime + 0.09);
+            gain.gain.setValueAtTime(0.22, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.09);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.09);
+        }
+
+        function playSynthBeat(bpm) {
+            if (!audioCtx || !isPlaying) return;
+            pulseAmount = 1.0; // Alagút pulzálás az ütemre
+            const now = audioCtx.currentTime;
+            const kick = audioCtx.createOscillator();
+            const kickGain = audioCtx.createGain();
+            kick.frequency.setValueAtTime(140, now);
+            kick.frequency.exponentialRampToValueAtTime(42, now + 0.14);
+            kickGain.gain.setValueAtTime(0.35, now);
+            kickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+            kick.connect(kickGain);
+            kickGain.connect(audioCtx.destination);
+            kick.start(now);
+            kick.stop(now + 0.15);
+
+            const notes = [110, 110, 130.81, 146.83, 110, 110, 164.81, 146.83];
+            const freq = notes[synthStep % notes.length] * (bpm > 135 ? 1.25 : 1);
+            const bass = audioCtx.createOscillator();
+            const bassGain = audioCtx.createGain();
+            bass.type = 'sawtooth';
+            bass.frequency.setValueAtTime(freq, now);
+            bassGain.gain.setValueAtTime(0.08, now);
+            bassGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+            bass.connect(bassGain);
+            bassGain.connect(audioCtx.destination);
+            bass.start(now);
+            bass.stop(now + 0.22);
+            synthStep++;
+        }
+
+        function generateBuiltInNotes(track) {
+            const notes = [];
+            const beatSec = 60 / track.bpm;
+            for (let b = 4; b < 128; b++) {
+                if (Math.random() > track.density) continue;
+                const type = Math.random() > 0.5 ? 0 : 1;
+                notes.push({
+                    time: b * beatSec,
+                    lineIndex: type === 0 ? Math.floor(Math.random() * 2) : 2 + Math.floor(Math.random() * 2),
+                    lineLayer: Math.floor(Math.random() * 3),
+                    type,
+                    cutDirection: Math.floor(Math.random() * 9)
+                });
+            }
+            return notes;
+        }
+
+        // ============================================================
+        // 5. BEAT SABER .ZIP PÁLYA IMPORTÁLÓ (JSZip)
+        // ============================================================
+        document.getElementById('zip-input').addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            customMapStatus.textContent = "Pálya kicsomagolása...";
+            try {
+                const zip = await JSZip.loadAsync(file);
+                let infoFile = null;
+                Object.keys(zip.files).forEach(k => {
+                    if (k.toLowerCase().endsWith('info.dat')) infoFile = zip.files[k];
+                });
+                if (!infoFile) throw new Error("Nem található info.dat a .zip fájlban!");
+
+                const infoJson = JSON.parse(await infoFile.async('string'));
+                const songName = infoJson._songName || file.name;
+                const bpm = infoJson._beatsPerMinute || 120;
+                const songFileName = (infoJson._songFilename || '').toLowerCase();
+
+                let audioZipEntry = null;
+                Object.keys(zip.files).forEach(k => {
+                    const low = k.toLowerCase();
+                    if (low.endsWith(songFileName) || low.endsWith('.egg') || low.endsWith('.ogg') || low.endsWith('.mp3')) {
+                        if (!audioZipEntry) audioZipEntry = zip.files[k];
+                    }
+                });
+                if (!audioZipEntry) throw new Error("Nem található hangfájl (.egg/.ogg/.mp3) a .zip-ben!");
+
+                ensureAudioCtx();
+                const audioBuffer = await audioCtx.decodeAudioData(await audioZipEntry.async('arraybuffer'));
+
+                const diffs = {};
+                for (const s of (infoJson._difficultyBeatmapSets || [])) {
+                    for (const bm of (s._difficultyBeatmaps || [])) {
+                        let entry = null;
+                        Object.keys(zip.files).forEach(k => {
+                            if (k.toLowerCase().endsWith(bm._beatmapFilename.toLowerCase())) entry = zip.files[k];
+                        });
+                        if (entry) {
+                            const diffJson = JSON.parse(await entry.async('string'));
+                            const rawNotes = diffJson._notes || diffJson.colorNotes || [];
+                            const parsedNotes = rawNotes
+                                .filter(n => (n._type === 0 || n._type === 1) || (n.c === 0 || n.c === 1))
+                                .map(n => ({
+                                    time: ((n._time ?? n.b) / bpm) * 60,
+                                    lineIndex: n._lineIndex ?? n.x ?? 1,
+                                    lineLayer: n._lineLayer ?? n.y ?? 1,
+                                    type: n._type ?? n.c ?? 0,
+                                    cutDirection: n._cutDirection ?? n.d ?? 8
+                                }))
+                                .sort((a, b) => a.time - b.time);
+                            if (parsedNotes.length > 0) diffs[bm._difficulty] = parsedNotes;
+                        }
+                    }
+                }
+
+                const diffNames = Object.keys(diffs);
+                if (diffNames.length === 0) throw new Error("Nem található használható _notes adat a nehézségi fájlokban.");
+
+                customMapData = { name: songName, bpm, audioBuffer, diffs };
+                selectedCustomDiff = diffNames[0];
+                useCustomMap = true;
+
+                customMapStatus.innerHTML = `<span class="text-cyan-300 font-bold">Betöltve:</span> ${songName} (${bpm} BPM)`;
+                customDiffContainer.innerHTML = '';
+                customDiffContainer.classList.remove('hidden');
+
+                diffNames.forEach(dn => {
+                    const btn = document.createElement('button');
+                    btn.className = `px-3 py-1 rounded-lg text-xs font-neon border transition ${dn === selectedCustomDiff ? 'bg-cyan-500 text-black border-cyan-300 font-bold' : 'bg-white/10 text-white border-white/20'}`;
+                    btn.textContent = dn;
+                    btn.onclick = () => {
+                        selectedCustomDiff = dn;
+                        useCustomMap = true;
+                        Array.from(customDiffContainer.children).forEach(b => {
+                            b.className = `px-3 py-1 rounded-lg text-xs font-neon border transition ${b.textContent === dn ? 'bg-cyan-500 text-black border-cyan-300 font-bold' : 'bg-white/10 text-white border-white/20'}`;
+                        });
+                    };
+                    customDiffContainer.appendChild(btn);
+                });
+
+                showToast(`Pálya sikeresen betöltve: ${songName}!`);
+            } catch (err) {
+                console.error(err);
+                customMapStatus.innerHTML = `<span class="text-rose-400">Hiba: ${err.message}</span>`;
+                showToast("Hiba a .zip betöltésekor: " + err.message, 4500);
+            }
+        });
+
+        // ============================================================
+        // 6. JÁTÉK INDÍTÁSA ÉS MEGÁLLÍTÁSA
+        // ============================================================
+        function startGame() {
+            ensureAudioCtx();
+            oneSaberMode = document.getElementById('one-saber-toggle').checked;
+
+            spawnedBlocks.forEach(b => scene.remove(b.mesh));
+            spawnedBlocks = [];
+            slicedHalves.forEach(h => scene.remove(h.mesh));
+            slicedHalves = [];
+            particles.forEach(p => scene.remove(p.mesh));
+            particles = [];
+            clearInterval(synthInterval);
+            if (customAudioSource) { try { customAudioSource.stop(); } catch (_) {} customAudioSource = null; }
+
+            score = 0; combo = 0; multiplier = 1; health = 100; synthStep = 0;
+            updateHUD();
+
+            if (useCustomMap && customMapData && selectedCustomDiff) {
+                activeNotes = [...customMapData.diffs[selectedCustomDiff]];
+                songTitleHud.textContent = `${customMapData.name} • ${selectedCustomDiff}`;
+                customAudioSource = audioCtx.createBufferSource();
+                customAudioSource.buffer = customMapData.audioBuffer;
+                customAudioSource.connect(audioCtx.destination);
+                customAudioSource.start(audioCtx.currentTime);
+            } else {
+                const track = TRACKS[selectedTrackIndex];
+                activeNotes = generateBuiltInNotes(track);
+                songTitleHud.textContent = `${track.name} (${track.bpm} BPM)`;
+                playSynthBeat(track.bpm);
+                synthInterval = setInterval(() => playSynthBeat(track.bpm), (60 / track.bpm) * 1000);
+            }
+
+            songStartTime = audioCtx.currentTime;
+            isPlaying = true;
+            mainMenu.classList.add('hidden');
+            hud.classList.remove('hidden');
+
+            leftSaber.visible = !oneSaberMode && !renderer.xr.isPresenting;
+            rightSaber.visible = !renderer.xr.isPresenting;
+        }
+
+        function stopGame() {
+            isPlaying = false;
+            clearInterval(synthInterval);
+            if (customAudioSource) { try { customAudioSource.stop(); } catch (_) {} customAudioSource = null; }
+            mainMenu.classList.remove('hidden');
+            hud.classList.add('hidden');
+        }
+
+        function updateHUD() {
+            scoreEl.textContent = score.toLocaleString('hu-HU');
+            comboEl.textContent = combo;
+            multEl.textContent = `x${multiplier}`;
+            healthBar.style.width = `${Math.max(0, Math.min(100, health))}%`;
+        }
+
+        function registerHit(block, isPerfect) {
+            block.hit = true;
+            scene.remove(block.mesh);
+            createSliceExplosion(block.mesh.position, block.colorNum);
+            playHitSound(true);
+            pulseAmount = Math.max(pulseAmount, 0.7);
+
+            combo++;
+            if (combo >= 30) multiplier = 8;
+            else if (combo >= 15) multiplier = 4;
+            else if (combo >= 5) multiplier = 2;
+            else multiplier = 1;
+
+            score += (isPerfect ? 115 : 70) * multiplier;
+            health = Math.min(100, health + 4);
+            updateHUD();
+            showHitText(isPerfect ? "PERFECT" : "GOOD", isPerfect ? "#00f2ff" : "#4ade80");
+        }
+
+        function registerMiss(block) {
+            block.hit = true;
+            scene.remove(block.mesh);
+            playHitSound(false);
+
+            combo = 0; multiplier = 1; health -= 12;
+            updateHUD();
+            showHitText("MISS", "#ff2a5f");
+
+            if (health <= 0) {
+                showToast("Elfogyott az életerőd! Próbáld újra.");
+                stopGame();
+            }
+        }
+
+        // ============================================================
+        // 7. WEBXR (OCULUS GO VR MÓD)
+        // ============================================================
+        document.getElementById('btn-vr').addEventListener('click', async () => {
+            if (navigator.xr) {
+                try {
+                    const supported = await navigator.xr.isSessionSupported('immersive-vr');
+                    if (supported) {
+                        xrSession = await navigator.xr.requestSession('immersive-vr', {
+                            optionalFeatures: ['local-floor', 'bounded-floor']
+                        });
+                        renderer.xr.setSession(xrSession);
+                        xrSession.addEventListener('end', () => { xrSession = null; });
+                        showToast("WebXR VR mód aktív!");
+                        if (!isPlaying) startGame();
+                        return;
+                    }
+                } catch (e) { console.warn("WebXR hiba:", e); }
+            }
+            if (document.documentElement.requestFullscreen) {
+                document.documentElement.requestFullscreen().catch(() => {});
+            }
+            showToast("Teljes képernyős mód (WebXR csak VR böngészőben aktív)");
+            if (!isPlaying) startGame();
+        });
+
+        // ============================================================
+        // 8. FŐ ANIMÁCIÓS ÉS ÜTKÖZÉSI CIKLUS
+        // ============================================================
+        const clock = new THREE.Clock();
+        const hitPosTemp = new THREE.Vector3();
+        let trailTimer = 0;
+
+        function animate() {
+            const dt = Math.min(clock.getDelta(), 0.05);
+
+            // Alagút pulzálás
+            pulseAmount = Math.max(0, pulseAmount - dt * 3.5);
+            arches.forEach((a, idx) => {
+                a.material.opacity = 0.35 + pulseAmount * 0.5;
+                const sc = 1 + pulseAmount * 0.04;
+                a.scale.set(sc, sc, 1);
+            });
+
+            if (bgParticles) {
+                bgParticles.position.z += dt * (4 + pulseAmount * 3);
+                if (bgParticles.position.z > 20) bgParticles.position.z = 0;
+            }
+
+            // Kardok pozicionálása asztali nézetben
+            if (!renderer.xr.isPresenting) {
+                raycaster.setFromCamera(pointer, camera);
+                const targetPoint = new THREE.Vector3();
+                raycaster.ray.intersectPlane(saberPlane, targetPoint);
+                if (targetPoint) {
+                    rightSaber.position.lerp(targetPoint, 0.45);
+                    rightSaber.rotation.z = (pointer.x - prevPointer.x) * -4;
+                    rightSaber.rotation.x = (pointer.y - prevPointer.y) * 3;
+                    if (!oneSaberMode) leftSaber.position.set(-targetPoint.x, targetPoint.y, targetPoint.z);
+                }
+            }
+
+            // Aktív kard penge-hegy pozíció (VR vagy asztali)
+            if (renderer.xr.isPresenting && goSaber) {
+                goSaber.userData.tip.getWorldPosition(hitPosTemp);
+            } else {
+                rightSaber.userData.tip.getWorldPosition(hitPosTemp);
+            }
+
+            // Kardcsík rajzolás
+            trailTimer += dt;
+            if (isPlaying && trailTimer > 0.025) {
+                trailTimer = 0;
+                spawnTrail(hitPosTemp, 0x00d2ff);
+            }
+
+            if (isPlaying && audioCtx) {
+                const elapsed = audioCtx.currentTime - songStartTime;
+                while (activeNotes.length > 0 && activeNotes[0].time - elapsed <= TRAVEL_TIME) {
+                    spawnBlock(activeNotes.shift());
+                }
+
+                for (let i = spawnedBlocks.length - 1; i >= 0; i--) {
+                    const b = spawnedBlocks[i];
+                    if (b.hit) { spawnedBlocks.splice(i, 1); continue; }
+
+                    const timeToHit = b.targetTime - elapsed;
+                    b.mesh.position.z = HIT_Z - timeToHit * NOTE_SPEED;
+
+                    if (Math.abs(b.mesh.position.z - HIT_Z) < 1.35) {
+                        if (b.mesh.position.distanceTo(hitPosTemp) < 1.45) {
+                            registerHit(b, Math.abs(timeToHit) < 0.14);
+                            spawnedBlocks.splice(i, 1);
+                            continue;
+                        }
+                        if (!oneSaberMode && !renderer.xr.isPresenting && b.mesh.position.distanceTo(leftSaber.position) < 1.45) {
+                            registerHit(b, Math.abs(timeToHit) < 0.14);
+                            spawnedBlocks.splice(i, 1);
+                            continue;
+                        }
+                    }
+
+                    if (b.mesh.position.z > HIT_Z + 1.8) {
+                        registerMiss(b);
+                        spawnedBlocks.splice(i, 1);
+                    }
+                }
+            }
+
+            // Kettévágott kockafelek fizikája
+            for (let i = slicedHalves.length - 1; i >= 0; i--) {
+                const h = slicedHalves[i];
+                h.life -= dt * 1.6;
+                if (h.life <= 0) {
+                    scene.remove(h.mesh);
+                    slicedHalves.splice(i, 1);
+                } else {
+                    h.vel.y -= 9.5 * dt;
+                    h.mesh.position.addScaledVector(h.vel, dt);
+                    h.mesh.rotation.x += h.rotVel.x * dt;
+                    h.mesh.rotation.y += h.rotVel.y * dt;
+                    h.mesh.rotation.z += h.rotVel.z * dt;
+                    h.mesh.material.opacity = h.life;
+                }
+            }
+
+            // Szikrák frissítése
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.life -= dt * 2.2;
+                if (p.life <= 0) {
+                    scene.remove(p.mesh);
+                    particles.splice(i, 1);
+                } else {
+                    p.vel.y -= 6 * dt;
+                    p.mesh.position.addScaledVector(p.vel, dt);
+                    p.mesh.rotation.x += dt * 6;
+                    p.mesh.rotation.y += dt * 5;
+                    p.mesh.material.opacity = p.life;
+                }
+            }
+
+            // Kardcsík elhalványítás
+            for (let i = trailDots.length - 1; i >= 0; i--) {
+                const t = trailDots[i];
+                t.life -= dt * 4.5;
+                if (t.life <= 0) {
+                    scene.remove(t.mesh);
+                    trailDots.splice(i, 1);
+                } else {
+                    t.mesh.material.opacity = t.life * 0.5;
+                    t.mesh.scale.setScalar(t.life);
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        document.querySelectorAll('.track-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                useCustomMap = false;
+                selectedTrackIndex = parseInt(btn.dataset.track, 10);
+                document.querySelectorAll('.track-btn').forEach(b => {
+                    b.classList.remove('border-2', 'border-cyan-400', 'bg-cyan-500/20');
+                    b.classList.add('border', 'border-cyan-500/30', 'bg-white/5');
+                });
+                btn.classList.remove('border', 'border-cyan-500/30', 'bg-white/5');
+                btn.classList.add('border-2', 'border-cyan-400', 'bg-cyan-500/20');
+            });
+        });
+
+        document.getElementById('btn-start').addEventListener('click', startGame);
+        document.getElementById('btn-quit').addEventListener('click', stopGame);
+
+        window.onload = () => {
+            initThree();
+            renderer.setAnimationLoop(animate);
+        };
+    </script>
+</body>
+</html>
